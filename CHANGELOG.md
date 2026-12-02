@@ -5,6 +5,7 @@
 ### Changed
 
 - Upgrade the SDK and the DNA and run migrate_doc_structure.dart
+- Run the checks before an npm upload in a check slot instead of under the upload lock
 
 ## 4.9.1 - 2026-11-19
 
