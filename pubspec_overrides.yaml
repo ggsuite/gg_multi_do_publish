@@ -6,6 +6,8 @@
 dependency_overrides:
   gg_lang:
     path: ../gg_lang
+  gg_one_core:
+    path: ../gg_one_core
   gg_one_do_publish:
     path: ../gg_one_do_publish
   gg_publish:
