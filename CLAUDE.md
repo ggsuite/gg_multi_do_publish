@@ -118,10 +118,11 @@ four places:
 
 - **`refVersions` carries both names.** A hybrid is `base_dna` to its Dart
   dependents and `@tssuite/base-dna` to its npm ones; registering one left the
-  other ecosystem's constraint at the old version. `_publishedNames` returns one
-  name per active registry (and falls back to the manifest — or directory — name
-  for a repository without any registry, whose version still has to reach the
-  dependents).
+  other ecosystem's constraint at the old version.
+  `PublishPlanner.publishedNames` returns one name per active registry, plus
+  those registries (`targets`), and falls back to the manifest — or directory —
+  name for a repository without any registry, whose version still has to reach
+  the dependents.
 - **The sibling wait is per registry.** `_PublishedPackageState` carries a
   `PublishTarget` instead of a project type; a hybrid contributes one entry per
   registry, so a Dart dependent waits on pub.dev while an npm dependent waits on

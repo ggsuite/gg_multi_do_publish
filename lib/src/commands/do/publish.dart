@@ -742,9 +742,7 @@ class DoPublishCommand extends DirCommand<void> {
 
         try {
           await _publishRepo(
-            repoDir: repoDir,
-            repoName: repoName,
-            gitOnly: repo.isGitOnly,
+            repo: repo,
             refVersions: refVersions,
             config: plan.configs[repoName] ?? gg.RepoPublishConfig(),
             channel: stateOf(repoDir).channel,
@@ -787,9 +785,7 @@ class DoPublishCommand extends DirCommand<void> {
         // repos it depends on, and so does the repo next to it.
         await locks.workspace.use(
           () => _restoreWorkspaceState(
-            repoDir: repoDir,
-            repoName: repoName,
-            gitOnly: repo.isGitOnly,
+            repo: repo,
             snapshot: snapshot,
             ggLog: ggLog,
             taskLog: taskLog,
@@ -819,7 +815,10 @@ class DoPublishCommand extends DirCommand<void> {
           // dependents and »@tssuite/base-dna« to its npm ones. Registering
           // only one of them left the other ecosystem's constraint at the old
           // version.
-          final names = await _publishPlanner.publishedNames(repoDir, repoName);
+          final (:names, :targets) = await _publishPlanner.publishedNames(
+            repoDir,
+            repoName,
+          );
           for (final name in names.values) {
             refVersions[name] = version;
           }
@@ -827,10 +826,9 @@ class DoPublishCommand extends DirCommand<void> {
           try {
             // A merge uploads nothing: no registry will show its version.
             if (!isMergeOnly) {
-              // Not its registries: there, its name is somebody else's.
-              final targets = await gg_lang.publishTargetsOf(repoDir);
               for (final entry in names.entries) {
                 final target = entry.key;
+                // Not its registries: there, its name is somebody else's.
                 if (!targets.contains(target)) {
                   continue;
                 }
@@ -1183,9 +1181,7 @@ class DoPublishCommand extends DirCommand<void> {
   /// (get, not upgrade), analyze, commit, check that this repo can be
   /// published, push and finally `gg do publish`.
   Future<void> _publishRepo({
-    required Directory repoDir,
-    required String repoName,
-    required bool gitOnly,
+    required Node repo,
     required Map<String, String> refVersions,
     required gg.RepoPublishConfig config,
     required String? channel,
@@ -1200,6 +1196,9 @@ class DoPublishCommand extends DirCommand<void> {
     required GgLog taskLog,
     required GgLog promptLog,
   }) async {
+    final repoDir = repo.directory;
+    final repoName = path.basename(repoDir.path);
+
     // A repo that already carries gg_one step progress is past the point
     // where validation is meaningful — its version is bumped and possibly
     // uploaded, so re-checking it would touch a mid-publish state. The gate
@@ -1231,7 +1230,7 @@ class DoPublishCommand extends DirCommand<void> {
       // The refs point at the registry again and carry the versions this
       // run published; »dart pub get« resolves them and changes nothing
       // else. Upgrading the other dependencies is left to maintenance.
-      if (!gitOnly) {
+      if (!repo.isGitOnly) {
         await _changeRefsToPubDev(
           repoDir: repoDir,
           repoName: repoName,
@@ -1260,7 +1259,7 @@ class DoPublishCommand extends DirCommand<void> {
     await _systemCommit.commit(
       directory: repoDir,
       ggLog: taskLog,
-      message: gitOnly
+      message: repo.isGitOnly
           ? ggUpdatedFilesCommitMessage
           : '${gg.ggCommitPrefix}changed references to pub.dev',
       userCommitMessage: gg.readTicketDescriptionForRepo,
@@ -1417,13 +1416,13 @@ class DoPublishCommand extends DirCommand<void> {
   /// Failures are reported as warnings and never fail the publish: the
   /// release itself is irreversible and complete at this point.
   Future<void> _restoreWorkspaceState({
-    required Directory repoDir,
-    required String repoName,
-    required bool gitOnly,
+    required Node repo,
     required _RepoPublishSnapshot snapshot,
     required GgLog ggLog,
     required GgLog taskLog,
   }) async {
+    final repoDir = repo.directory;
+    final repoName = path.basename(repoDir.path);
     try {
       final branch = snapshot.branch;
       await _runGit(<String>['checkout', branch], repoDir: repoDir);
@@ -1458,7 +1457,7 @@ class DoPublishCommand extends DirCommand<void> {
       }
 
       // A repo without a manifest has no refs and no dependencies.
-      if (!gitOnly) {
+      if (!repo.isGitOnly) {
         await _localizeRefs.get(directory: repoDir, ggLog: taskLog);
 
         await _refreshDependencies(
@@ -1471,7 +1470,7 @@ class DoPublishCommand extends DirCommand<void> {
       await _systemCommit.commit(
         directory: repoDir,
         ggLog: taskLog,
-        message: gitOnly
+        message: repo.isGitOnly
             ? ggUpdatedFilesCommitMessage
             : '${gg.ggCommitPrefix}restored local workspace references',
         userCommitMessage: gg.readTicketDescriptionForRepo,
