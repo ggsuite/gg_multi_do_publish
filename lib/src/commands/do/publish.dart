@@ -815,10 +815,8 @@ class DoPublishCommand extends DirCommand<void> {
           // dependents and »@tssuite/base-dna« to its npm ones. Registering
           // only one of them left the other ecosystem's constraint at the old
           // version.
-          final (:names, :targets) = await _publishPlanner.publishedNames(
-            repoDir,
-            repoName,
-          );
+          final (:names, :targets) = await _publishPlanner
+              .publishedNamesAndTargets(repoDir, repoName);
           for (final name in names.values) {
             refVersions[name] = version;
           }
