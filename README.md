@@ -47,7 +47,12 @@ and the daily flows it builds on in `gg_multi_commit`.
   `--restart` discards the recorded progress.
 - **Registry checkers** (`pub_dev_checker.dart`,
   `npm_registry_checker.dart`) — published-version lookups for pub.dev
-  and npm.
+  and npm. A repo is waited for only on the registries it publishes to:
+  a private package (`publish_to: none`, `private: true`) on none.
+- **Repos without a manifest** — a git repo without `pubspec.yaml` and
+  `package.json` (a Helm chart, …) is released by gg_one as a git tag.
+  It has no references to unlocalize or restore, nothing depends on it,
+  and no registry is asked about it.
 
 ## License
 

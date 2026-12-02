@@ -1,10 +1,13 @@
 # Changelog
 
+## 4.11.0 - 2026-12-02
+
 ## 4.10.0 - 2026-12-02
 
 ### Changed
 
 - Upgrade the SDK and the DNA and run migrate_doc_structure.dart
+- Publish git repositories without a manifest with a git tag and wait only for the registries a package publishes to
 - Run the checks before an npm upload in a check slot instead of under the upload lock
 
 ## 4.9.1 - 2026-11-19
