@@ -8568,6 +8568,130 @@ void main() {
 
         expect(lookedUpRefs(), contains('A'));
       });
+
+      test(
+        'waits for no registry a private package does not publish to',
+        () async {
+          // pub.dev may well hold a package of the same name — not this one.
+          File(path.join(ticketDir.path, 'A', 'pubspec.yaml'))
+              .writeAsStringSync('name: A\nversion: 1.0.1\npublish_to: none\n');
+
+          await buildRunner().run(['publish', '--input', ticketDir.path]);
+
+          verifyNever(
+            () => mockPubDevChecker.getPackagePublishInfo(packageName: 'A'),
+          );
+          verify(
+            () => mockPubDevChecker.getPackagePublishInfo(packageName: 'B'),
+          ).called(1);
+        },
+      );
+
+      group('a git repo without a manifest', () {
+        late Directory aDir;
+
+        bool isA(Directory dir) => path.basename(dir.path) == 'A';
+
+        setUp(() {
+          // A becomes a Helm chart: a git repo without pubspec.yaml.
+          aDir = Directory(path.join(ticketDir.path, 'A'));
+          File(path.join(aDir.path, 'pubspec.yaml')).deleteSync();
+          Directory(path.join(aDir.path, '.git')).createSync();
+          when(
+            () => mockSortedProcessingList.get(
+              directory: any(named: 'directory'),
+              ggLog: any(named: 'ggLog'),
+            ),
+          ).thenAnswer(
+            (_) async => [
+              Node(
+                name: 'A',
+                directory: aDir,
+                manifest: GitOnlyPackageManifest.example(name: 'A'),
+              ),
+              Node(
+                name: 'B',
+                directory: Directory(path.join(ticketDir.path, 'B')),
+                manifest: DartPackageManifest(pubspec: Pubspec('B')),
+              ),
+            ],
+          );
+          // Its version is no manifest's: asking for one fails.
+          when(
+            () => mockGetVersion.get(
+              directory: any(named: 'directory', that: predicate(isA)),
+            ),
+          ).thenThrow(Exception('No pubspec.yaml in A'));
+        });
+
+        test('is published by gg_one, its refs left alone', () async {
+          await buildRunner().run([
+            'publish',
+            '--verbose',
+            '--input',
+            ticketDir.path,
+          ]);
+
+          expect(calls, containsAll(['publish:A', 'publish:B']));
+          expect(calls, isNot(contains('unlocalize:A')));
+          verifyNever(
+            () => mockRestorePublishTo.exec(
+              directory: any(named: 'directory', that: predicate(isA)),
+              ggLog: any(named: 'ggLog'),
+            ),
+          );
+          expect(messages.join('\n'), isNot(contains('Failed to get version')));
+          expect(
+            messages,
+            contains(
+              '✓ A: back on TICKPB — local references '
+              'restored.',
+            ),
+          );
+        });
+
+        test('reaches no dependent and no registry', () async {
+          await buildRunner().run(['publish', '--input', ticketDir.path]);
+
+          verifyNever(
+            () => mockGetRefVersion.get(
+              directory: any(named: 'directory'),
+              ref: 'A',
+            ),
+          );
+          verifyNever(
+            () => mockPubDevChecker.getPackagePublishInfo(packageName: 'A'),
+          );
+          verifyNever(
+            () => mockPubDevChecker.waitUntilVersionAvailable(
+              packageName: 'A',
+              version: any(named: 'version'),
+              ggLog: any(named: 'ggLog'),
+            ),
+          );
+        });
+
+        test('names its bookkeeping commits after what changed', () async {
+          await buildRunner().run(['publish', '--input', ticketDir.path]);
+
+          final messagesOfA = verify(
+            () => mockSystemCommit.commit(
+              directory: any(named: 'directory', that: predicate(isA)),
+              ggLog: any(named: 'ggLog'),
+              message: captureAny(named: 'message'),
+              paths: any(named: 'paths'),
+              includeUntracked: any(named: 'includeUntracked'),
+              ammendWhenNotPushed: any(named: 'ammendWhenNotPushed'),
+              userCommitMessage: any(named: 'userCommitMessage'),
+              stateKey: any(named: 'stateKey'),
+            ),
+          ).captured;
+          expect(messagesOfA, [
+            '#gg: updated gg files',
+            '#gg: updated gg files',
+          ]);
+        });
+      });
     });
 
     test('checks a repo after its refs point at pub.dev and after its '

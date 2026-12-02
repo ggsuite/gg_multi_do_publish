@@ -744,6 +744,7 @@ class DoPublishCommand extends DirCommand<void> {
           await _publishRepo(
             repoDir: repoDir,
             repoName: repoName,
+            gitOnly: repo.isGitOnly,
             refVersions: refVersions,
             config: plan.configs[repoName] ?? gg.RepoPublishConfig(),
             channel: stateOf(repoDir).channel,
@@ -788,6 +789,7 @@ class DoPublishCommand extends DirCommand<void> {
           () => _restoreWorkspaceState(
             repoDir: repoDir,
             repoName: repoName,
+            gitOnly: repo.isGitOnly,
             snapshot: snapshot,
             ggLog: ggLog,
             taskLog: taskLog,
@@ -799,6 +801,11 @@ class DoPublishCommand extends DirCommand<void> {
         if (!isMergeOnly && neededLater) {
           toSettle.add(repo);
         }
+      }
+
+      // A git-only repo has no version to pass on and none to wait for.
+      if (repo.isGitOnly) {
+        return;
       }
 
       // Capture the published version + registry visibility so later repos
@@ -818,13 +825,15 @@ class DoPublishCommand extends DirCommand<void> {
           }
 
           try {
-            // Git-only repos (no manifest) have no registry to wait for. A
-            // merge uploads nothing either, so the fresh version never becomes
-            // visible on a registry — recording it here would make every
-            // dependent repo wait for a release that is not coming.
+            // A merge uploads nothing: no registry will show its version.
             if (!isMergeOnly) {
+              // Not its registries: there, its name is somebody else's.
+              final targets = await gg_lang.publishTargetsOf(repoDir);
               for (final entry in names.entries) {
                 final target = entry.key;
+                if (!targets.contains(target)) {
+                  continue;
+                }
                 final packageName = entry.value;
                 final publishInfo = target == gg_lang.PublishTarget.npm
                     ? await _npmChecker.getPackagePublishInfo(
@@ -1176,6 +1185,7 @@ class DoPublishCommand extends DirCommand<void> {
   Future<void> _publishRepo({
     required Directory repoDir,
     required String repoName,
+    required bool gitOnly,
     required Map<String, String> refVersions,
     required gg.RepoPublishConfig config,
     required String? channel,
@@ -1221,12 +1231,14 @@ class DoPublishCommand extends DirCommand<void> {
       // The refs point at the registry again and carry the versions this
       // run published; »dart pub get« resolves them and changes nothing
       // else. Upgrading the other dependencies is left to maintenance.
-      await _changeRefsToPubDev(
-        repoDir: repoDir,
-        repoName: repoName,
-        refVersions: refVersions,
-        taskLog: taskLog,
-      );
+      if (!gitOnly) {
+        await _changeRefsToPubDev(
+          repoDir: repoDir,
+          repoName: repoName,
+          refVersions: refVersions,
+          taskLog: taskLog,
+        );
+      }
     });
 
     // Analyze instead of `gg can commit`: the tests passed at the commit,
@@ -1248,7 +1260,9 @@ class DoPublishCommand extends DirCommand<void> {
     await _systemCommit.commit(
       directory: repoDir,
       ggLog: taskLog,
-      message: '${gg.ggCommitPrefix}changed references to pub.dev',
+      message: gitOnly
+          ? ggUpdatedFilesCommitMessage
+          : '${gg.ggCommitPrefix}changed references to pub.dev',
       userCommitMessage: gg.readTicketDescriptionForRepo,
       // The unlocalization above rewrote the manifests, which is exactly
       // what the recorded »everything is committed« hash covers — the gate
@@ -1405,6 +1419,7 @@ class DoPublishCommand extends DirCommand<void> {
   Future<void> _restoreWorkspaceState({
     required Directory repoDir,
     required String repoName,
+    required bool gitOnly,
     required _RepoPublishSnapshot snapshot,
     required GgLog ggLog,
     required GgLog taskLog,
@@ -1442,18 +1457,23 @@ class DoPublishCommand extends DirCommand<void> {
         taskLog(cDetail('✓ $repoName: restored pubspec_overrides.yaml.'));
       }
 
-      await _localizeRefs.get(directory: repoDir, ggLog: taskLog);
+      // A repo without a manifest has no refs and no dependencies.
+      if (!gitOnly) {
+        await _localizeRefs.get(directory: repoDir, ggLog: taskLog);
 
-      await _refreshDependencies(
-        repoDir: repoDir,
-        repoName: repoName,
-        ggLog: taskLog,
-      );
+        await _refreshDependencies(
+          repoDir: repoDir,
+          repoName: repoName,
+          ggLog: taskLog,
+        );
+      }
 
       await _systemCommit.commit(
         directory: repoDir,
         ggLog: taskLog,
-        message: '${gg.ggCommitPrefix}restored local workspace references',
+        message: gitOnly
+            ? ggUpdatedFilesCommitMessage
+            : '${gg.ggCommitPrefix}restored local workspace references',
         userCommitMessage: gg.readTicketDescriptionForRepo,
         // Re-localizing rewrites the manifests again — record the state so
         // the push below and the next command in the ticket do not see a

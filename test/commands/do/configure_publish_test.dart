@@ -203,6 +203,55 @@ void main() {
       },
     );
 
+    test('previews a git repo without a manifest from its git tags', () async {
+      // helm has no manifest and no tag yet: its first release is 0.0.1.
+      final helm = repoDir('helm');
+      File(path.join(helm.path, 'Chart.yaml')).writeAsStringSync('name: h');
+      for (final args in [
+        ['init', '-q', '-b', 'main'],
+        ['config', 'user.email', 'test@example.com'],
+        ['config', 'user.name', 'Test'],
+        ['add', '.'],
+        ['commit', '-q', '-m', 'Initial commit'],
+      ]) {
+        final result = await Process.run(
+          'git',
+          args,
+          workingDirectory: helm.path,
+        );
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+      }
+      final publishes = MockPublishSkipCheck();
+      when(
+        () => publishes.get(
+          repo: any(named: 'repo'),
+          refVersions: any(named: 'refVersions'),
+        ),
+      ).thenAnswer(
+        (_) async => const PublishSkipDecision(skip: false, reason: 'new'),
+      );
+      final adapter = _StubAdapter([0]);
+      final command = DoConfigurePublishCommand(
+        ggLog: ggLog,
+        // The real list and the real version lookup — no registry.
+        publishedVersion: PublishedVersion(ggLog: ggLog),
+        versionSelector: gg.VersionSelector(adapter: adapter),
+        publishSkipCheck: publishes,
+        editMessage: (initial) async => initial,
+        editText: ({required prompt, required text, required fileName}) async =>
+            null,
+      );
+
+      final config = await command.configure(
+        directory: ticketDir,
+        ggLog: ggLog,
+      );
+
+      expect(config.keys, ['helm']);
+      expect(config['helm']!.versionIncrement, VersionIncrement.patch);
+      expect(adapter.capturedOptions.single.first, contains('0.0.1'));
+    });
+
     test('--merge-only asks for no version increment', () async {
       // A merge creates no release, so the increment prompt must not appear
       // and nothing is stored — the empty increment list would throw if the

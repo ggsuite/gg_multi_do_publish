@@ -5,6 +5,7 @@
 ### Changed
 
 - Upgrade the SDK and the DNA and run migrate_doc_structure.dart
+- Publish git repositories without a manifest with a git tag and wait only for the registries a package publishes to
 
 ## 4.9.1 - 2026-11-19
 

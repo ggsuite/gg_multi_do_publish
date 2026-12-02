@@ -160,6 +160,80 @@ void main() {
       expect(messages.any((m) => m.contains(' - A')), isTrue);
     });
 
+    test('checks a git repo without a manifest next to a package', () async {
+      // A is a Dart package, helm a git repo without a manifest.
+      File(path.join(ticketDir.path, 'A', 'pubspec.yaml'))
+          .writeAsStringSync('name: A\n');
+      final helm = Directory(path.join(ticketDir.path, 'helm'))..createSync();
+      Directory(path.join(helm.path, '.git')).createSync();
+
+      final mockProcessRunner = MockProcessRunner();
+      when(
+        () => mockProcessRunner('git', [
+          'status',
+          '--porcelain',
+        ], workingDirectory: any(named: 'workingDirectory')),
+      ).thenAnswer((_) async => ProcessResult(1, 0, '', ''));
+      final merged = <String>[];
+      final mockGgCanMerge = MockGgCanMerge();
+      when(
+        () => mockGgCanMerge.exec(
+          directory: any(named: 'directory'),
+          ggLog: any(named: 'ggLog'),
+        ),
+      ).thenAnswer((invocation) async {
+        final dir = invocation.namedArguments[#directory] as Directory;
+        merged.add(path.basename(dir.path));
+      });
+      final mockDidCommitCommand = MockDidCommitCommand();
+      when(
+        () => mockDidCommitCommand.exec(
+          directory: any(named: 'directory'),
+          ggLog: any(named: 'ggLog'),
+        ),
+      ).thenAnswer((_) async {});
+      final mockDoPushCommand = MockDoPushCommand();
+      when(
+        () => mockDoPushCommand.exec(
+          directory: any(named: 'directory'),
+          ggLog: any(named: 'ggLog'),
+          upgrade: any(named: 'upgrade'),
+        ),
+      ).thenAnswer((_) async {});
+      final mockPubGetOffline = gg.MockPubGetOffline();
+      when(
+        () => mockPubGetOffline.exec(
+          directory: any(named: 'directory'),
+          ggLog: any(named: 'ggLog'),
+        ),
+      ).thenAnswer((_) async {});
+      final mockGgCanPublish = MockGgCanPublish();
+      when(
+        () => mockGgCanPublish.exec(
+          directory: any(named: 'directory'),
+          ggLog: any(named: 'ggLog'),
+          options: any(named: 'options'),
+        ),
+      ).thenAnswer((_) async {});
+
+      // The real list and the real reference check: helm must pass both.
+      final command = CanPublishCommand(
+        ggLog: ggLog,
+        ggCanCommit: MockGgCanCommit(),
+        ggCanMerge: mockGgCanMerge,
+        ggCanPublish: mockGgCanPublish,
+        ggPubGetOffline: mockPubGetOffline,
+        processRunner: mockProcessRunner.call,
+        didCommitCommand: mockDidCommitCommand,
+        doPushCommand: mockDoPushCommand,
+      );
+
+      await command.checkTicket(directory: ticketDir, ggLog: ggLog);
+
+      expect(merged, unorderedEquals(['A', 'helm']));
+      expect(messages, contains('\nAll repos can be published\n'));
+    });
+
     group('lock file drift', () {
       /// Wires a ticket of two repos whose `git status --porcelain` returns
       /// [statusOfA] / [statusOfB], and returns the runner plus the mocks the
