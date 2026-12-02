@@ -9518,6 +9518,31 @@ void main() {
         expect(uploads[i + 1], uploads[i].replaceFirst('starts', 'ends'));
       }
     });
+
+    test('runs the checks before an npm upload side by side', () async {
+      allowParallel(2);
+
+      // Both repos run the checks gg_one does before their upload — the
+      // tests and the build — through the function they got as an option.
+      // Neither has to wait for the other to finish its checks.
+      final bothChecking = Completer<void>();
+      var checking = 0;
+      onPublish = (repo, options) async {
+        final inTurn = options[gg.runChecksOption] as gg.RunExclusively;
+        await inTurn(() async {
+          if (++checking == 2) {
+            bothChecking.complete();
+          }
+          await bothChecking.future.timeout(noWait);
+          events.add('checked $repo');
+        });
+      };
+
+      await publishRunner({'A': [], 'B': []})
+          .run(['publish', '--input', ticketDir.path]);
+
+      expect(events.where((e) => e.startsWith('checked')), hasLength(2));
+    });
   });
 }
 
