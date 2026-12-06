@@ -388,19 +388,17 @@ packages:
   gg_multi_commit:
     dependency: "direct main"
     description:
-      name: gg_multi_commit
-      sha256: "4f58fafb1ce9ad5e010af8d4baa66fd20cf7c6126919f6c1c21ef548b0eda305"
-      url: "https://pub.dev"
-    source: hosted
-    version: "4.14.0"
+      path: "../gg_multi_commit"
+      relative: true
+    source: path
+    version: "4.14.1"
   gg_multi_core:
     dependency: "direct main"
     description:
-      name: gg_multi_core
-      sha256: ee0eb423832f590a7f81cdb83829f0e7150e01845f5b056a7a2fcfcc18a7a8ec
-      url: "https://pub.dev"
-    source: hosted
-    version: "4.21.0"
+      path: "../gg_multi_core"
+      relative: true
+    source: path
+    version: "4.22.0"
   gg_one:
     dependency: "direct main"
     description:
