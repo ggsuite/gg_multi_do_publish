@@ -223,6 +223,32 @@ void main() {
       );
     });
 
+    test('names a ticket folder passed with -i that does not exist', () async {
+      // The workspace root, run from with the name of a ticket never created.
+      Directory(path.join(tempDir.path, '.ocean')).createSync();
+      final missing = path.join(tempDir.path, 'missing_ticket');
+      final runner = CommandRunner<void>('test', 'do publish ticket')
+        ..addCommand(makePublishCommand(ggLog: ggLog));
+      await expectLater(
+        () async => await runner.run(['publish', '-i', missing]),
+        throwsA(
+          isA<Exception>().having(
+            (e) => rmControls(e.toString()),
+            'message',
+            'Exception: The folder $missing does not exist',
+          ),
+        ),
+      );
+      expect(
+        messages,
+        containsAll(<String>[
+          'Please check the ticket name passed with -i.',
+          'To create the ticket, run '
+              'gg do create ticket missing_ticket -m "<message>"',
+        ]),
+      );
+    });
+
     test('logs when there are no repositories', () async {
       final emptyTicket = Directory(path.join(ticketsDir.path, 'EMPTY'))
         ..createSync();

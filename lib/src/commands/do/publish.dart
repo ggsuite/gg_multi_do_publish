@@ -415,12 +415,10 @@ class DoPublishCommand extends DirCommand<void> {
     final GgLog taskLog = verbose ? ggLog : <String>[].add;
 
     // Step 1: Detect ticket folder
-    final String? ticketPath = WorkspaceUtils.detectTicketPath(
+    final String ticketPath = WorkspaceUtils.requireTicketPath(
       path.absolute(directory.path),
+      ggLog: ggLog,
     );
-    if (ticketPath == null) {
-      throw Exception(cDetail('Not inside a ticket folder'));
-    }
 
     final ticketDir = Directory(ticketPath);
     // The ticket-wide half of the run state — currently only the
