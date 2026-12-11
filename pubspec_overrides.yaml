@@ -8,3 +8,5 @@ dependency_overrides:
     path: ../gg_one_do_publish
   gg_one_core:
     path: ../gg_one_core
+  gg_test:
+    path: ../gg_test
