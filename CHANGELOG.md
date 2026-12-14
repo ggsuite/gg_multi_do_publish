@@ -10,6 +10,11 @@ Repos start as soon as the repos they depend on are released, not when their who
 The 10 s margin follows each repo a later repo resolves against
 Tell gg_one whether the tests passed before the references change, so an npm upload does not test again
 Log the time of each repo and of the whole run at the end
+## 4.11.1 - 2026-12-06
+
+### Changed
+
+- Name a missing ticket folder instead of reporting not inside a ticket
 
 ## 4.11.0 - 2026-12-02
 
