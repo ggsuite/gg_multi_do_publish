@@ -1,6 +1,6 @@
 name: gg_multi_do_publish
 description: "The multi-repo publish orchestrator of the gg_multi tool family - publishing all ticket repos in dependency order with skip checks, resume and rollback."
-version: 4.11.1
+version: 4.12.0
 repository: https://github.com/ggsuite/gg_multi_do_publish.git
 
 environment:
@@ -17,7 +17,8 @@ dependencies:
   gg_multi_commit: ^4.14.2
   gg_multi_core: ^4.23.0
   gg_one: ^14.4.14
-  gg_one_do_publish: ^2.15.0
+  gg_one_core: ^2.23.0
+  gg_one_do_publish: ^2.17.0
   gg_process: ^1.5.0
   gg_publish: ^4.11.0
   gg_status_printer: ^1.6.4

@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.12.0 - 2026-12-14
+
+### Added
+
+- Add the blog post of the ticket
+
+### Changed
+
+- Start a repo once the repos it needs are out
+
 ## 4.11.1 - 2026-12-06
 
 ### Changed
