@@ -18,7 +18,12 @@ import 'package:gg_log/gg_log.dart';
 import 'package:gg_publish/gg_publish.dart' show PublishedVersion;
 import 'package:gg_one/gg_one.dart' as gg;
 import 'package:gg_one_do_publish/gg_one_do_publish.dart'
-    show runChecksOption, uploadExclusivelyOption, waitUntilPublishedOption;
+    show
+        NpmPrepublish,
+        runChecksOption,
+        testsPassedOption,
+        uploadExclusivelyOption,
+        waitUntilPublishedOption;
 import 'package:gg_process/gg_process.dart';
 import 'package:gg_status_printer/gg_status_printer.dart';
 import 'package:path/path.dart' as path;
@@ -167,7 +172,11 @@ class DoPublishCommand extends DirCommand<void> {
     TicketLocalizer? ticketLocalizer,
     DoReviewCommand? doReviewCommand,
     AddReposBetween? addReposBetween,
+    NpmPrepublish? npmPrepublish,
+    DateTime Function()? now,
   }) : _addBetween = addReposBetween,
+       _npmPrepublish = npmPrepublish ?? NpmPrepublish(ggLog: ggLog),
+       _now = now ?? DateTime.now,
        _ticketLocalizer = ticketLocalizer ?? TicketLocalizer(ggLog: ggLog),
        _doReviewCommand =
            doReviewCommand ??
@@ -326,6 +335,14 @@ class DoPublishCommand extends DirCommand<void> {
   /// Injectable so tests need not actually sleep.
   final Future<void> Function(Duration duration) _delay;
 
+  /// Tells whether the tests passed for the committed state of a
+  /// TypeScript repo, see [testsPassedOption].
+  final NpmPrepublish _npmPrepublish;
+
+  /// The clock of the time summary at the end of the run. Injectable, so
+  /// tests know the times.
+  final DateTime Function() _now;
+
   /// Reads `~/.gg_rc` — `do.publish.askTicketCleanup` decides whether the
   /// cleanup offer below is asked at all.
   final ReadSettings _readSettings;
@@ -340,8 +357,8 @@ class DoPublishCommand extends DirCommand<void> {
   /// Reviews the ticket again once repos were added to it.
   final DoReviewCommand _doReviewCommand;
 
-  /// Safety buffer after a level of repos, when a repo published later in
-  /// the run depends on one of them, before the next level starts.
+  /// Safety buffer after a repo that a repo published later in the run
+  /// depends on, before that repo starts.
   /// [PubDevChecker]/[NpmRegistryChecker] already wait for a dependent
   /// repo's specific version to become visible; this is a flat margin on
   /// top, because a registry can report a version as visible while it is
@@ -679,9 +696,14 @@ class DoPublishCommand extends DirCommand<void> {
     // What repos that are published at the same time must do one at a time.
     final locks = _PublishLocks();
 
-    // The repos of the level being published whose upload a later repo
-    // resolves against: the registry has to settle before that repo starts.
+    // The published repos whose upload a later repo resolves against: the
+    // registry has to settle before that repo starts.
     final toSettle = <Node>{};
+
+    // When the repos this run publishes went through which phase, for the
+    // summary at the end of the run.
+    final runStarted = _now();
+    final times = <String, _RepoTimes>{};
 
     final isVerbose = verbose;
 
@@ -737,6 +759,8 @@ class DoPublishCommand extends DirCommand<void> {
               _allDependencies(other, dependencies).contains(repo),
         );
 
+        final repoTimes = times[repoName] = _RepoTimes(_now());
+
         // Save the repo state so a failed publish can restore it.
         final snapshot = await _saveRepoState(repoDir: repoDir, ggLog: taskLog);
 
@@ -756,7 +780,9 @@ class DoPublishCommand extends DirCommand<void> {
             ggLog: ggLog,
             taskLog: taskLog,
             promptLog: runLog,
+            onPrepared: () => repoTimes.prepared = _now(),
           );
+          repoTimes.released = _now();
         } catch (e) {
           // Record the failure so `--continue` resumes here, report why,
           // restore the repo towards its pre-publish state, then surface the
@@ -791,6 +817,7 @@ class DoPublishCommand extends DirCommand<void> {
             taskLog: taskLog,
           ),
         );
+        repoTimes.restored = _now();
 
         // A merge-only run uploads nothing to a registry — nothing to settle.
         // Neither is there for a repo no later repo resolves against.
@@ -863,51 +890,70 @@ class DoPublishCommand extends DirCommand<void> {
       }
     }
 
-    // Step 6: Publish (or resume) the repositories level by level. The repos
-    // of a level do not depend on each other, only on repos of the levels
-    // before — so they need nothing from one another and are published at
-    // the same time: [gg.GgParallelism.publishes] of them, a small number
-    // that does not grow with the machine, because every release pushes,
-    // opens or merges a pull request and uploads. `GG_PARALLEL=1` publishes
-    // one repo after the other. What the repos would trip over each other
-    // with is serialized by [_PublishLocks]; their output appears repo by
-    // repo.
+    // Step 6: Publish (or resume) the repositories. A repo starts as soon as
+    // the repos it depends on are through — not when every repo of its
+    // dependency level is: a fast branch of the dependency tree does not wait
+    // for a slow one it does not need. Repos that do not depend on each other
+    // are published at the same time: [gg.GgParallelism.publishes] of them,
+    // a small number that does not grow with the machine, because every
+    // release pushes, opens or merges a pull request and uploads.
+    // `GG_PARALLEL=1` publishes one repo after the other, in the order of
+    // [subs]. What the repos would trip over each other with is serialized by
+    // [_PublishLocks]; their output appears repo by repo. Repos under way at
+    // the same time never depend on each other, just as the repos of one
+    // dependency level did not.
     //
-    // A repo that fails does not stop the repos of its level that are under
-    // way: a publish is not something to abandon half way. They finish and
-    // are recorded, no further repo starts, and the failure of the first
-    // failed repo ends the run before the next level. `--continue` picks up
-    // every repo that is not published.
-    for (final level in _levels(subs, dependencies)) {
-      // The repos of this level resolve against what the levels before
-      // released: wait until the registries show it — every package once,
-      // all of them at the same time.
-      final levelDependencies = {
-        for (final repo in level.where(publishes))
-          for (final dependency in _allDependencies(repo, dependencies))
-            dependency.directory.path,
-      };
-      await _waitForPublishedPackages(
-        states: publishedPackages.values.where(
-          (state) => levelDependencies.contains(state.repoDirPath),
-        ),
-        confirmedPubDevVersions: confirmedPubDevVersions,
-        ggLog: ggLog,
-      );
-
+    // A repo that fails does not stop the repos that are under way: a
+    // publish is not something to abandon half way. They finish and are
+    // recorded, no further repo starts, and the failure of the first failed
+    // repo ends the run. `--continue` picks up every repo that is not
+    // published.
+    final indexOf = {for (var i = 0; i < subs.length; i++) subs[i]: i};
+    try {
       await gg.runInParallel<void>(
-        count: level.length,
+        count: subs.length,
         maxParallel: gg.GgParallelism.publishes,
         ggLog: ggLog,
-        task: (index, ggLog) => processRepo(level[index], ggLog),
-      );
+        // A dependency that comes later in the order — a cycle — is not
+        // waited for, as the dependency levels did not.
+        dependencies: [
+          for (var i = 0; i < subs.length; i++)
+            [
+              for (final dependency in dependencies[subs[i]]!)
+                if (indexOf[dependency]! < i) indexOf[dependency]!,
+            ],
+        ],
+        task: (index, ggLog) async {
+          final repo = subs[index];
 
-      // One margin for the whole level, before the next one resolves
-      // against its uploads.
-      if (toSettle.isNotEmpty) {
-        toSettle.clear();
-        await _delay(_publishSettleDelay);
-      }
+          // The repo resolves against what the repos it depends on released:
+          // wait until the registries show it — every package at the same
+          // time, each one only until it was seen once.
+          if (publishes(repo)) {
+            final repoDependencies = {
+              for (final dependency in _allDependencies(repo, dependencies))
+                dependency.directory.path,
+            };
+            await _waitForPublishedPackages(
+              states: publishedPackages.values.where(
+                (state) => repoDependencies.contains(state.repoDirPath),
+              ),
+              confirmedPubDevVersions: confirmedPubDevVersions,
+              ggLog: ggLog,
+            );
+          }
+
+          await processRepo(repo, ggLog);
+
+          // The margin before a repo that depends on this one resolves
+          // against its upload.
+          if (toSettle.remove(repo)) {
+            await _delay(_publishSettleDelay);
+          }
+        },
+      );
+    } finally {
+      _logTimes(times: times, runStarted: runStarted, ggLog: ggLog);
     }
 
     // Repos the run left unpublished on purpose are reported per repo while
@@ -1193,6 +1239,7 @@ class DoPublishCommand extends DirCommand<void> {
     required GgLog ggLog,
     required GgLog taskLog,
     required GgLog promptLog,
+    required void Function() onPrepared,
   }) async {
     final repoDir = repo.directory;
     final repoName = path.basename(repoDir.path);
@@ -1202,6 +1249,20 @@ class DoPublishCommand extends DirCommand<void> {
     // uploaded, so re-checking it would touch a mid-publish state. The gate
     // below skips for the same reason.
     final skipValidation = resume && repoHasPublishStepProgress(repoDir);
+
+    // Whether the tests passed for what this repo releases. Asked now,
+    // before anything below changes the state: the checks recorded their
+    // success for the committed state, and all this run changes on the way
+    // to the release are the references — pointed at the versions this very
+    // run publishes from the commits the tests ran against — and the
+    // version. gg_one then builds without running the tests a second time.
+    final testsPassed =
+        !skipValidation &&
+        _npmPrepublish.appliesTo(repoDir) &&
+        await _npmPrepublish.testsPassed(
+          directory: repoDir,
+          ggLog: <String>[].add,
+        );
 
     // Rewriting the references and resolving the dependencies: one repo at
     // a time, also when several are published side by side.
@@ -1350,6 +1411,8 @@ class DoPublishCommand extends DirCommand<void> {
     }
     final publishChannel = channel;
 
+    onPrepared();
+
     // gg do publish; multi flow is non-interactive (no confirm prompt).
     // On --continue, gg_one resumes at the first step its repo-level
     // .gg/gg-publish.json marks as not done yet.
@@ -1378,6 +1441,8 @@ class DoPublishCommand extends DirCommand<void> {
         // An upload can ask for a one-time password on the terminal — one
         // upload at a time.
         uploadExclusivelyOption: locks.uploadExclusively,
+        // The tests passed for the content, see above.
+        testsPassedOption: testsPassed,
         // The tests and the build before an npm upload are checks like any
         // other: as many at once as the machine takes.
         runChecksOption: locks.checkInTurn,
@@ -2147,35 +2212,48 @@ class DoPublishCommand extends DirCommand<void> {
   }
 
   // ...........................................................................
-  /// Groups [subs] — repos in dependency order — into levels: a repo is one
-  /// level above the highest level among the repos it depends on, and on
-  /// the first level when it depends on none. So the repos of a level do
-  /// not depend on each other. Within a level the order of [subs] is kept.
-  static List<List<Node>> _levels(
-    List<Node> subs,
-    Map<Node, Set<Node>> direct,
-  ) {
-    final levelOf = <Node, int>{};
-    final levels = <List<Node>>[];
-
-    for (final repo in subs) {
-      var level = 0;
-      for (final dependency in direct[repo]!) {
-        // Dependencies come first in the list, so their level is known.
-        final dependencyLevel = levelOf[dependency];
-        if (dependencyLevel != null && dependencyLevel >= level) {
-          level = dependencyLevel + 1;
-        }
-      }
-      levelOf[repo] = level;
-
-      if (level == levels.length) {
-        levels.add(<Node>[]);
-      }
-      levels[level].add(repo);
+  /// Logs how long each repo this run published took, and the whole run:
+  /// what a release spends its time on, so the next speed-up is measured
+  /// instead of guessed. A repo shows its preparation — references, checks,
+  /// push —, its release by gg_one — version, merge, build, upload, tag —
+  /// and the restore of its workspace afterwards.
+  void _logTimes({
+    required Map<String, _RepoTimes> times,
+    required DateTime runStarted,
+    required GgLog ggLog,
+  }) {
+    if (times.isEmpty) {
+      return;
     }
+    final width = times.keys.fold(
+      0,
+      (w, name) => name.length > w ? name.length : w,
+    );
+    ggLog(cH1('\nTime per repo'));
+    for (final MapEntry(key: name, value: t) in times.entries) {
+      final end = t.restored ?? t.released ?? t.prepared ?? _now();
+      final phases = [
+        if (t.prepared != null)
+          'prepare ${_duration(t.prepared!.difference(t.started))}',
+        if (t.prepared != null && t.released != null)
+          'release ${_duration(t.released!.difference(t.prepared!))}',
+        if (t.released != null && t.restored != null)
+          'restore ${_duration(t.restored!.difference(t.released!))}',
+      ];
+      ggLog(
+        cDetail(
+          '  ${name.padRight(width)}  ${_duration(end.difference(t.started))}'
+          '${phases.isEmpty ? '' : '  (${phases.join(', ')})'}',
+        ),
+      );
+    }
+    ggLog(cDetail('  Whole run: ${_duration(_now().difference(runStarted))}'));
+  }
 
-    return levels;
+  /// [duration] as minutes and seconds, »12m 05s«.
+  static String _duration(Duration duration) {
+    final seconds = duration.inSeconds;
+    return '${seconds ~/ 60}m ${(seconds % 60).toString().padLeft(2, '0')}s';
   }
 
   // ...........................................................................
@@ -2333,6 +2411,23 @@ class DoPublishCommand extends DirCommand<void> {
       negatable: true,
     );
   }
+}
+
+/// When a repo published by a run went through which phase.
+class _RepoTimes {
+  _RepoTimes(this.started);
+
+  /// When its publish started.
+  final DateTime started;
+
+  /// When its references, checks and push were done and gg_one took over.
+  DateTime? prepared;
+
+  /// When gg_one released it.
+  DateTime? released;
+
+  /// When its workspace was restored.
+  DateTime? restored;
 }
 
 /// What repos that are published at the same time do one at a time.

@@ -18,9 +18,12 @@ and the daily flows it builds on in `gg_multi_commit`.
   upgrade) and analyze — the tests passed at the commit —, publish via
   gg_one (version bump → registry upload → auto-merge pull request →
   tag), and restore the workspace state so the ticket stays workable.
-  The repos are published level by level: the repos of a dependency
-  level need nothing from one another and are published at the same
+  A repo starts as soon as the repos it depends on are released, so
+  repos that need nothing from one another are published at the same
   time, up to four; `GG_PARALLEL=1` publishes one repo after the other.
+  A TypeScript repo whose tests passed for its committed state is built
+  without running them again. At the end the run tells how long each
+  repo took — preparation, release, restore — and the whole run.
 - **`do publish --merge-only`** — the same flow with every release
   step left out: no version bump, no registry upload, no tag. There is
   no separate `do merge` command.

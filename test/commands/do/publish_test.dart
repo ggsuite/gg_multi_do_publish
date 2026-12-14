@@ -24,6 +24,8 @@ import 'package:gg_multi_do_publish/src/commands/can/publish.dart';
 import 'package:gg_multi_commit/gg_multi_commit.dart';
 import 'package:gg_multi_do_publish/src/commands/do/publish.dart';
 import 'package:gg_one/gg_one.dart' as gg;
+import 'package:gg_one_do_publish/gg_one_do_publish.dart'
+    show MockNpmPrepublish, NpmPrepublish, testsPassedOption;
 import 'package:gg_process/gg_process.dart';
 import 'package:gg_publish/gg_publish.dart'
     show PublishedVersion, VersionIncrement;
@@ -9036,6 +9038,7 @@ void main() {
     CommandRunner<void> publishRunner(
       Map<String, List<String>> repos, {
       MockGgAnalyze? ggAnalyze,
+      NpmPrepublish? npmPrepublish,
     }) {
       final nodes = <Node>[
         for (final MapEntry(key: name, value: dependencies) in repos.entries)
@@ -9208,6 +9211,7 @@ void main() {
           getRefVersionCommand: mockGetRefVersion,
           pubDevChecker: mockPubDevChecker,
           ggAnalyze: ggAnalyze,
+          npmPrepublish: npmPrepublish,
           delay: (duration) async {
             delays.add(duration);
             events.add('settle');
@@ -9326,24 +9330,135 @@ void main() {
       expect(publishEvents().last, 'end C');
       expect(publishEvents()[4], 'start C');
 
-      // Between the levels: one margin for the whole level, then the
+      // Before C: a margin after each repo C resolves against, then the
       // registries have to show what C resolves against. C itself is waited
       // for at the end.
-      final endOfFirstLevel = [
+      final lastEnd = [
         events.indexOf('end A'),
         events.indexOf('end B'),
       ].reduce((a, b) => a > b ? a : b);
-      final betweenLevels = events.sublist(
-        endOfFirstLevel + 1,
-        events.indexOf('start C'),
-      );
-      expect(betweenLevels.first, 'settle');
+      final beforeC = events.sublist(lastEnd + 1, events.indexOf('start C'));
+      expect(beforeC.take(1), ['settle']);
       expect(
-        betweenLevels.skip(1),
+        beforeC.where((e) => e.startsWith('visible')),
         unorderedEquals(['visible A', 'visible B']),
       );
-      expect(delays, [const Duration(seconds: 10)]);
+      expect(delays, [
+        const Duration(seconds: 10),
+        const Duration(seconds: 10),
+      ]);
       expect(events.last, 'visible C');
+    });
+
+    test('starts a repo as soon as the repos it needs are through, not '
+        'when its whole dependency level is', () async {
+      allowParallel(3);
+
+      // A is slow and needed by nobody before the end, B is fast, C needs
+      // only B. A ends only once C started.
+      final cStarted = Completer<void>();
+      onPublish = (repo, options) async {
+        events.add('start $repo');
+        if (repo == 'A') {
+          await cStarted.future.timeout(noWait);
+        }
+        if (repo == 'C') {
+          cStarted.complete();
+        }
+        events.add('end $repo');
+      };
+
+      await publishRunner({
+        'A': [],
+        'B': [],
+        'C': ['B'],
+      }).run(['publish', '--input', ticketDir.path]);
+
+      expect(
+        publishEvents().indexOf('start C'),
+        lessThan(publishEvents().indexOf('end A')),
+      );
+      // Only B's upload is resolved against during the run.
+      expect(delays, [const Duration(seconds: 10)]);
+      // The output still reads repo by repo.
+      expect(messages.where((m) => m == '\nA' || m == '\nB' || m == '\nC'), [
+        '\nA',
+        '\nB',
+        '\nC',
+      ]);
+    });
+
+    test('tells gg_one whether the tests passed for what a repo '
+        'releases, asked before the references change', () async {
+      allowParallel(1);
+      final npmPrepublish = MockNpmPrepublish();
+      when(() => npmPrepublish.appliesTo(any())).thenAnswer(
+        (invocation) =>
+            path.basename(
+              (invocation.positionalArguments[0] as Directory).path,
+            ) !=
+            'C',
+      );
+      when(
+        () => npmPrepublish.testsPassed(
+          directory: any(named: 'directory'),
+          ggLog: any(named: 'ggLog'),
+        ),
+      ).thenAnswer(
+        (invocation) async =>
+            path.basename(
+              (invocation.namedArguments[#directory] as Directory).path,
+            ) ==
+            'A',
+      );
+      final testsPassed = <String, Object?>{};
+      onPublish = (repo, options) async =>
+          testsPassed[repo] = options[testsPassedOption];
+
+      await publishRunner(
+        {'A': [], 'B': [], 'C': []},
+        npmPrepublish: npmPrepublish,
+      ).run(['publish', '--input', ticketDir.path]);
+
+      // A passed, B did not, C publishes no npm package built by gg.
+      expect(testsPassed, {'A': true, 'B': false, 'C': false});
+      verifyNever(
+        () => npmPrepublish.testsPassed(
+          directory: any(
+            named: 'directory',
+            that: predicate<Directory>((d) => path.basename(d.path) == 'C'),
+          ),
+          ggLog: any(named: 'ggLog'),
+        ),
+      );
+    });
+
+    test('tells how long each repo and the whole run took', () async {
+      allowParallel(1);
+      onPublish = publishSlowly;
+
+      await publishRunner({
+        'A': [],
+        'B': ['A'],
+      }).run(['publish', '--input', ticketDir.path]);
+
+      final summary = messages.skipWhile((m) => m != '\nTime per repo');
+      expect(summary, isNotEmpty);
+      expect(
+        summary.skip(1).take(2),
+        everyElement(
+          matches(
+            RegExp(
+              r'^  [AB]  \d+m \d\ds  \(prepare \d+m \d\ds, '
+              r'release \d+m \d\ds, restore \d+m \d\ds\)$',
+            ),
+          ),
+        ),
+      );
+      expect(
+        summary.skip(3).first,
+        matches(RegExp(r'^  Whole run: \d+m \d\ds$')),
+      );
     });
 
     test('lets the repos of a level finish when one of them fails, stops '
@@ -9750,6 +9865,7 @@ DoPublishCommand makePublishCommand({
   TicketLocalizer? ticketLocalizer,
   DoReviewCommand? doReviewCommand,
   AddReposBetween? addReposBetween,
+  NpmPrepublish? npmPrepublish,
 }) {
   // The repositories of these tests are plain folders, so the real
   // `DefaultBranch` would find no branch at all. Unless a test brings its
@@ -9888,6 +10004,7 @@ DoPublishCommand makePublishCommand({
     ticketLocalizer: ticketLocalizer,
     doReviewCommand: doReviewCommand,
     addReposBetween: addReposBetween,
+    npmPrepublish: npmPrepublish,
   );
 }
 
