@@ -364,10 +364,11 @@ packages:
   gg_localize_refs:
     dependency: "direct main"
     description:
-      path: "../gg_localize_refs"
-      relative: true
-    source: path
-    version: "5.4.0"
+      name: gg_localize_refs
+      sha256: "1a263e669f12d3c6a543c1eb7f644d48b1b79d2e97d606080fad8537b64cc52f"
+      url: "https://pub.dev"
+    source: hosted
+    version: "5.4.1"
   gg_log:
     dependency: "direct main"
     description:
