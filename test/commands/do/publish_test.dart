@@ -9065,6 +9065,10 @@ void main() {
       Map<String, List<String>> repos, {
       MockGgAnalyze? ggAnalyze,
       NpmPrepublish? npmPrepublish,
+      ProcessRunner? processRunner,
+      PublishSkipCheck? publishSkipCheck,
+      GetRefVersion? getRefVersion,
+      SetRefVersion? setRefVersion,
     }) {
       final nodes = <Node>[
         for (final MapEntry(key: name, value: dependencies) in repos.entries)
@@ -9229,12 +9233,13 @@ void main() {
           unlocalizeRefs: mockUnlocalizeRefs,
           localizeRefs: mockLocalizeRefs,
           sortedProcessingList: mockSortedProcessingList,
-          processRunner: mockProcessRunner.call,
+          processRunner: processRunner ?? mockProcessRunner.call,
+          publishSkipCheck: publishSkipCheck,
           canPublishCommand: mockCanPublishCommand,
           didReviewCommand: mockDidReviewCommand,
           getVersionCommand: mockGetVersion,
-          setRefVersionCommand: mockSetRefVersion,
-          getRefVersionCommand: mockGetRefVersion,
+          setRefVersionCommand: setRefVersion ?? mockSetRefVersion,
+          getRefVersionCommand: getRefVersion ?? mockGetRefVersion,
           pubDevChecker: mockPubDevChecker,
           ggAnalyze: ggAnalyze,
           npmPrepublish: npmPrepublish,
@@ -9683,6 +9688,108 @@ void main() {
           .run(['publish', '--input', ticketDir.path]);
 
       expect(events.where((e) => e.startsWith('checked')), hasLength(2));
+    });
+
+    test('sets a new major version in the example of a repo too, and puts '
+        'both manifests back when its publish fails', () async {
+      registerFallbackValue(FakeNode());
+      registerFallbackValue(<String, String>{});
+
+      // B is a pub workspace: pub resolves B and its example together.
+      final repoA = Directory(path.join(ticketDir.path, 'A'));
+      final repoB = Directory(path.join(ticketDir.path, 'B'));
+      final root = File(path.join(repoB.path, 'pubspec.yaml'));
+      final example = File(path.join(repoB.path, 'example', 'pubspec.yaml'))
+        ..createSync(recursive: true);
+      File(path.join(repoA.path, 'pubspec.yaml'))
+          .writeAsStringSync('name: A\nversion: 1.0.0\npublish_to: none\n');
+      const rootBefore =
+          'name: B\nversion: 1.0.0\nworkspace:\n  - example\n'
+          'dependencies:\n  A: ^0.9.0\n';
+      const exampleBefore =
+          'name: B_example\nresolution: workspace\n'
+          'dependencies:\n  A: ^0.9.0\n  B:\n    path: ..\n';
+      root.writeAsStringSync(rootBefore);
+      example.writeAsStringSync(exampleBefore);
+
+      Future<ProcessResult> git(Directory dir, List<String> args) async {
+        final result = await Process.run(
+          'git',
+          args,
+          workingDirectory: dir.path,
+        );
+        expect(result.exitCode, 0, reason: 'git $args: ${result.stderr}');
+        return result;
+      }
+
+      for (final dir in [repoA, repoB]) {
+        final origin = Directory('${dir.path}-origin.git')..createSync();
+        await git(origin, ['init', '--bare', '--initial-branch=main']);
+        await git(dir, ['init', '--initial-branch=main']);
+        await git(dir, ['config', 'user.email', 'test@example.com']);
+        await git(dir, ['config', 'user.name', 'Test']);
+        await git(dir, ['add', '.']);
+        await git(dir, ['commit', '-m', 'Initial commit']);
+        await git(dir, ['remote', 'add', 'origin', origin.path]);
+        await git(dir, ['push', 'origin', 'main']);
+        await git(dir, ['checkout', '-b', 'TICKPB']);
+      }
+
+      final skipCheck = MockPublishSkipCheck();
+      when(
+        () => skipCheck.get(
+          repo: any(named: 'repo'),
+          refVersions: any(named: 'refVersions'),
+        ),
+      ).thenAnswer(
+        (_) async => const PublishSkipDecision(skip: false, reason: 'changed'),
+      );
+
+      late String rootPublished;
+      late String examplePublished;
+      onPublish = (repo, _) async {
+        if (repo == 'B') {
+          rootPublished = root.readAsStringSync();
+          examplePublished = example.readAsStringSync();
+          await git(repoB, ['commit', '-am', 'Change references']);
+          throw Exception('publish failed');
+        }
+      };
+
+      await expectLater(
+        publishRunner(
+          {
+            'A': [],
+            'B': ['A'],
+          },
+          // Real git, but no real pub.
+          processRunner:
+              (
+                executable,
+                arguments, {
+                workingDirectory,
+                environment,
+                runInShell = false,
+              }) async => executable == 'git'
+              ? Process.run(
+                  executable,
+                  arguments,
+                  workingDirectory: workingDirectory,
+                )
+              : ProcessResult(0, 0, '', ''),
+          publishSkipCheck: skipCheck,
+          getRefVersion: GetRefVersion(ggLog: ggLog),
+          setRefVersion: SetRefVersion(ggLog: ggLog),
+        ).run(['publish', '--input', ticketDir.path]),
+        throwsA(isA<Exception>()),
+      );
+
+      expect(rootPublished, contains('version: ^1.0.0\n'));
+      expect(examplePublished, contains('version: ^1.0.0\n'));
+      expect(examplePublished, contains('  B:\n    path: ..\n'));
+
+      expect(root.readAsStringSync(), rootBefore);
+      expect(example.readAsStringSync(), exampleBefore);
     });
   });
 }

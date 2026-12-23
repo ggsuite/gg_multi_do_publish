@@ -365,10 +365,10 @@ packages:
     dependency: "direct main"
     description:
       name: gg_localize_refs
-      sha256: "75a894607ccfb9aa0fe1408cc05eff6783d1eec5ee85b8dc3a7f7fa4952c39cb"
+      sha256: "1a263e669f12d3c6a543c1eb7f644d48b1b79d2e97d606080fad8537b64cc52f"
       url: "https://pub.dev"
     source: hosted
-    version: "5.4.0"
+    version: "5.4.1"
   gg_log:
     dependency: "direct main"
     description:

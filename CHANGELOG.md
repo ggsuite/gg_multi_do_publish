@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.12.1 - 2026-12-23
+
+### Changed
+
+- Test a major bump in a repo with an example
+
 ## 4.12.0 - 2026-12-14
 
 ### Added
