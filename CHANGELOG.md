@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Name the ticket in hints outside its folder
+
+do publish and do configure-publish name commands with -i <ticket>
+when gg runs outside the ticket folder
+
 ## 4.12.1 - 2026-12-23
 
 ### Changed

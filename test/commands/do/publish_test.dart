@@ -36,6 +36,10 @@ import 'package:pub_semver/pub_semver.dart';
 import 'package:pubspec_parse/pubspec_parse.dart';
 import 'package:test/test.dart';
 
+/// Runs [body] as if the user had started gg in [folder].
+Future<T> inFolder<T>(Directory folder, Future<T> Function() body) =>
+    IOOverrides.runZoned(body, getCurrentDirectory: () => folder);
+
 /// Mock for gg DoPublish
 class MockGgDoPublish extends Mock implements gg.DoPublish {}
 
@@ -2405,7 +2409,10 @@ void main() {
             ),
           );
         await expectLater(
-          () async => await runner.run(['publish', '--input', ticketDir.path]),
+          () => inFolder(
+            ticketDir,
+            () => runner.run(['publish', '--input', ticketDir.path]),
+          ),
           throwsA(
             isA<Exception>().having(
               (e) => rmControls(e.toString()),
@@ -2447,7 +2454,7 @@ void main() {
         expect(coloredMessages[hintIndex], startsWith('\x1B[33m'));
         expect(
           coloredMessages[hintIndex],
-          contains('\x1B[34mgg do publish --continue'),
+          contains('\x1B[34mgg do publish --continue\x1B'),
         );
 
         // Repos must still exist in the ticket after a failed publish.
@@ -4681,12 +4688,15 @@ void main() {
           .thenAnswer((_) async => versionCalls++ == 0 ? '1.0.0' : '1.1.0');
 
       await expectLater(
-        () async => buildRunner().run([
-          'publish',
-          '--verbose',
-          '--input',
-          ticketDir.path,
-        ]),
+        () => inFolder(
+          ticketDir.parent,
+          () => buildRunner().run([
+            'publish',
+            '--verbose',
+            '--input',
+            ticketDir.path,
+          ]),
+        ),
         throwsA(isA<Exception>()),
       );
 
@@ -4707,7 +4717,9 @@ void main() {
                 'version 1.1.0 is prepared, but neither merged into '
                 'origin/main nor uploaded yet',
               ) &&
-              msg.contains('"gg do publish --continue" resumes the publish'),
+              msg.contains(
+                '"gg do publish --continue -i TICKPB" resumes the publish',
+              ),
         ),
         isTrue,
       );
@@ -5822,17 +5834,23 @@ void main() {
     test('--continue without a saved run throws a clear error', () async {
       runtimeFile.deleteSync();
       await expectLater(
-        () => buildRunner().run([
-          'publish',
-          '--input',
-          ticketDir.path,
-          '--continue',
-        ]),
+        () => inFolder(
+          ticketDir.parent,
+          () => buildRunner().run([
+            'publish',
+            '--input',
+            ticketDir.path,
+            '--continue',
+          ]),
+        ),
         throwsA(
           isA<Exception>().having(
             (e) => rmControls(e.toString()),
             'message',
-            contains('Nothing to continue'),
+            allOf(
+              contains('Nothing to continue'),
+              contains('"gg do publish -i TICKPB" first.'),
+            ),
           ),
         ),
       );
@@ -6360,18 +6378,25 @@ void main() {
 ''');
 
       await expectLater(
-        () => buildRunner().run([
-          'publish',
-          '--input',
-          ticketDir.path,
-          '--config',
-          'x.json',
-        ]),
+        () => inFolder(
+          ticketDir.parent,
+          () => buildRunner().run([
+            'publish',
+            '--input',
+            ticketDir.path,
+            '--config',
+            'x.json',
+          ]),
+        ),
         throwsA(
           isA<Exception>().having(
             (e) => rmControls(e.toString()),
             'message',
-            contains('Unfinished publish in'),
+            allOf(
+              contains('Unfinished publish in'),
+              contains('gg do publish --continue -i TICKPB'),
+              contains('gg do publish --restart -i TICKPB'),
+            ),
           ),
         ),
       );
@@ -6434,16 +6459,19 @@ void main() {
       );
 
       await expectLater(
-        () =>
-            buildRunner(hasTerminal: () => true)
-                .run(['publish', '--input', ticketDir.path]),
+        () => inFolder(
+          ticketDir.parent,
+          () =>
+              buildRunner(hasTerminal: () => true)
+                  .run(['publish', '--input', ticketDir.path]),
+        ),
         throwsA(
           isA<Exception>().having(
             (e) => rmControls(e.toString()),
             'message',
             allOf(
               contains('The publish configuration of A is incomplete'),
-              contains('gg do configure-publish'),
+              contains('Run gg do configure-publish -i TICKPB and try again.'),
             ),
           ),
         ),
@@ -7028,13 +7056,19 @@ void main() {
         ], workingDirectory: any(named: 'workingDirectory')),
       ).thenAnswer((_) async => ProcessResult(0, 1, '', 'checkout broken'));
 
-      await buildRunner().run(['publish', '--input', ticketDir.path]);
+      await inFolder(
+        ticketDir.parent,
+        () => buildRunner().run(['publish', '--input', ticketDir.path]),
+      );
 
       // The publish itself succeeded — the restore failure is a warning,
       // and the run still completes.
       final log = messages.join('\n');
       expect(log, contains('workspace state could not be restored'));
-      expect(log, contains('run gg do localize in the ticket'));
+      expect(
+        log,
+        contains('run gg do localize -i TICKPB to localize the references'),
+      );
       expect(log, contains('All repos published'));
     });
 
@@ -7932,7 +7966,10 @@ void main() {
       writeOverrides('B', 'dependency_overrides:\n  A:\n    path: ../A\n');
 
       await expectLater(
-        () => buildRunner().run(['publish', '--input', ticketDir.path]),
+        () => inFolder(
+          ticketDir.parent,
+          () => buildRunner().run(['publish', '--input', ticketDir.path]),
+        ),
         throwsA(
           isA<Exception>().having(
             (e) => rmControls(e.toString()),
@@ -7941,7 +7978,7 @@ void main() {
               contains('These projects depend on other local projects: B'),
               contains('Just merging is not possible'),
               // Both escape hatches are named.
-              contains('gg do publish'),
+              contains('Either run gg do publish -i TICKPB'),
               contains('--force'),
             ),
           ),
@@ -8157,13 +8194,18 @@ void main() {
       ).thenThrow(Exception('merge failed'));
 
       await expectLater(
-        () => buildRunner().run(['publish', '--input', ticketDir.path]),
+        () => inFolder(
+          ticketDir.parent,
+          () => buildRunner().run(['publish', '--input', ticketDir.path]),
+        ),
         throwsA(isA<Exception>()),
       );
 
       expect(
         messages.any(
-          (m) => m.contains('gg do publish --merge-only --continue'),
+          (m) =>
+              m.contains('gg do publish --merge-only --continue -i TICKPB') &&
+              m.contains('gg do publish --merge-only --restart -i TICKPB'),
         ),
         isTrue,
       );

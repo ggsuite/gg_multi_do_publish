@@ -23,11 +23,11 @@
   "interfaces": {
     // "<repo-a>": "why / API"
     "uses": {
-      "gg_multi_core": "PublishPlanner, PublishSkipCheck, TicketState, WorkspaceUtils, cleanUpTicket, TicketLocalizer.addMissingBetween, AddReposBetween",
+      "gg_multi_core": "PublishPlanner, PublishSkipCheck, TicketState, WorkspaceUtils, cleanUpTicket, TicketLocalizer.addMissingBetween, AddReposBetween, ticketCommand",
       "gg_multi_commit": "DidCommitCommand, DoPushCommand in can publish / do publish; DoReviewCommand after adding repos between",
       "gg_one_do_publish": "waitUntilPublishedOption, uploadExclusivelyOption, runChecksOption, testsPassedOption: the options of DoPublish; NpmPrepublish.appliesTo/testsPassed",
       "gg_one": "per-repo publish: DoPublish, CanPublish, CanMerge, Analyze, NpmLoggedIn; runInParallel, GgParallelism, TaskSlots for the ticket-wide checks",
-      "gg_one_core": "runInParallel with dependencies: a repo starts once the repos it depends on are released",
+      "gg_one_core": "runInParallel with dependencies: a repo starts once the repos it depends on are released; unfinishedPublishMessage",
       "gg_localize_refs": "UnlocalizeRefs before publish",
       "gg_local_package_dependencies": "SortedProcessingList: dependency order",
       "gg_publish": "publish helpers",

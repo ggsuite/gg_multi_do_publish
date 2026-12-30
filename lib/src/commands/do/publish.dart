@@ -235,6 +235,13 @@ class DoPublishCommand extends DirCommand<void> {
   String get _command =>
       mergeOnly ? 'gg do publish --merge-only' : 'gg do publish';
 
+  /// [_command] with [option], the way the user has to type it to act on the
+  /// ticket in [ticketDir].
+  String _commandFor(Directory ticketDir, {String? option}) => ticketCommand(
+    option == null ? _command : '$_command $option',
+    ticketDir: ticketDir,
+  );
+
   /// The past participle used in user-facing messages.
   String get _done => mergeOnly ? 'merged' : 'published';
 
@@ -459,7 +466,7 @@ class DoPublishCommand extends DirCommand<void> {
     // that ticket has to be published, not merged. Checked before the review
     // gate: no review can fix it, so its message must win.
     if (isMergeOnly && !force) {
-      _throwOnLocalizedRefs(subs);
+      _throwOnLocalizedRefs(ticketDir: ticketDir, repos: subs);
     }
 
     // Step 3: Load the configuration from the files that may supply it.
@@ -582,7 +589,7 @@ class DoPublishCommand extends DirCommand<void> {
 
       // The push above may have localized a new edge the main merge brought.
       if (isMergeOnly && !force) {
-        _throwOnLocalizedRefs(subs);
+        _throwOnLocalizedRefs(ticketDir: ticketDir, repos: subs);
       }
     }
 
@@ -764,6 +771,7 @@ class DoPublishCommand extends DirCommand<void> {
 
         try {
           await _publishRepo(
+            ticketDir: ticketDir,
             repo: repo,
             refVersions: refVersions,
             config: plan.configs[repoName] ?? gg.RepoPublishConfig(),
@@ -786,8 +794,14 @@ class DoPublishCommand extends DirCommand<void> {
           // restore the repo towards its pre-publish state, then surface the
           // failure.
           await recordStatus(repoDir, 'failed');
-          _logPublishFailure(repoName: repoName, error: e, ggLog: ggLog);
+          _logPublishFailure(
+            ticketDir: ticketDir,
+            repoName: repoName,
+            error: e,
+            ggLog: ggLog,
+          );
           await _restoreRepoStateOnFailure(
+            ticketDir: ticketDir,
             snapshot: snapshot,
             ggLog: ggLog,
             taskLog: taskLog,
@@ -809,6 +823,7 @@ class DoPublishCommand extends DirCommand<void> {
         // repos it depends on, and so does the repo next to it.
         await locks.workspace.use(
           () => _restoreWorkspaceState(
+            ticketDir: ticketDir,
             repo: repo,
             snapshot: snapshot,
             ggLog: ggLog,
@@ -1113,7 +1128,7 @@ class DoPublishCommand extends DirCommand<void> {
           cError(
             'Nothing to continue: ${path.basename(ticketDir.path)} has no '
             'publish configuration and no recorded progress. Start a normal '
-            '"$_command" first.',
+            '"${_commandFor(ticketDir)}" first.',
           ),
         );
       }
@@ -1212,7 +1227,12 @@ class DoPublishCommand extends DirCommand<void> {
     if (_ticketHasLeftoverProgress(ticketDir: ticketDir, subs: subs)) {
       throw Exception(
         cError(
-          gg.unfinishedPublishMessage(path: ticketDir.path, command: _command),
+          gg.unfinishedPublishMessage(
+            path: ticketDir.path,
+            command: _command,
+            completeCommand: (command) =>
+                ticketCommand(command, ticketDir: ticketDir),
+          ),
         ),
       );
     }
@@ -1223,6 +1243,7 @@ class DoPublishCommand extends DirCommand<void> {
   /// (get, not upgrade), analyze, commit, check that this repo can be
   /// published, push and finally `gg do publish`.
   Future<void> _publishRepo({
+    required Directory ticketDir,
     required Node repo,
     required Map<String, String> refVersions,
     required gg.RepoPublishConfig config,
@@ -1400,10 +1421,14 @@ class DoPublishCommand extends DirCommand<void> {
     final publishVersionIncrement = config.versionIncrement?.name;
     if (publishMessage == null ||
         (!mergeOnly && publishVersionIncrement == null)) {
+      final configure = ticketCommand(
+        'gg do configure-publish',
+        ticketDir: ticketDir,
+      );
       throw Exception(
         cError(
           'The publish configuration of $repoName is incomplete. Run '
-          '${cCmd('gg do configure-publish')} and try again.',
+          '${cCmd(configure)} and try again.',
         ),
       );
     }
@@ -1480,6 +1505,7 @@ class DoPublishCommand extends DirCommand<void> {
   /// Failures are reported as warnings and never fail the publish: the
   /// release itself is irreversible and complete at this point.
   Future<void> _restoreWorkspaceState({
+    required Directory ticketDir,
     required Node repo,
     required _RepoPublishSnapshot snapshot,
     required GgLog ggLog,
@@ -1555,8 +1581,8 @@ class DoPublishCommand extends DirCommand<void> {
           '⚠️ $repoName is $_done, but its workspace state could not be '
           'restored: $e\n'
           'Restore it manually: check the feature branch out and run '
-          '${cCmd('gg do localize')} in the ticket to localize the '
-          'references again.',
+          '${cCmd(ticketCommand('gg do localize', ticketDir: ticketDir))} '
+          'to localize the references again.',
         ),
       );
     }
@@ -1634,7 +1660,10 @@ class DoPublishCommand extends DirCommand<void> {
   /// branches *without* releasing anything, so a reference that exists only as
   /// a working copy on this machine would never become resolvable for anybody
   /// else. Such a ticket has to be published. `--force` skips the check.
-  void _throwOnLocalizedRefs(List<Node> repos) {
+  void _throwOnLocalizedRefs({
+    required Directory ticketDir,
+    required List<Node> repos,
+  }) {
     final localized = repos
         .where(
           (repo) =>
@@ -1654,7 +1683,8 @@ class DoPublishCommand extends DirCommand<void> {
           'These projects depend on other local projects: '
               '${localized.join(', ')}.',
           'Just merging is not possible.',
-          '  - Either run ${cCmd('gg do publish')} ',
+          '  - Either run '
+              '${cCmd(ticketCommand('gg do publish', ticketDir: ticketDir))} ',
           '  - Or merge anyway adding ${cCmd('--force')} option.',
         ].join('\n'),
       ),
@@ -1832,6 +1862,7 @@ class DoPublishCommand extends DirCommand<void> {
   }
 
   void _logPublishFailure({
+    required Directory ticketDir,
     required String repoName,
     required Object error,
     required GgLog ggLog,
@@ -1847,8 +1878,8 @@ class DoPublishCommand extends DirCommand<void> {
       cAction(
         [
           'Fix the problem and resume with:',
-          '  ${cCmd('$_command --continue')}',
-          '  ${cCmd('$_command --restart')}',
+          '  ${cCmd(_commandFor(ticketDir, option: '--continue'))}',
+          '  ${cCmd(_commandFor(ticketDir, option: '--restart'))}',
         ].join('\n'),
       ),
     );
@@ -1857,6 +1888,7 @@ class DoPublishCommand extends DirCommand<void> {
   /// Restores the repository after a failed publish. Never throws — the
   /// publish failure that triggered the restore must stay the primary error.
   Future<void> _restoreRepoStateOnFailure({
+    required Directory ticketDir,
     required _RepoPublishSnapshot snapshot,
     required GgLog ggLog,
     required GgLog taskLog,
@@ -1868,6 +1900,7 @@ class DoPublishCommand extends DirCommand<void> {
         ggLog: ggLog,
       ).run(
         () async => _restoreRepoState(
+          ticketDir: ticketDir,
           snapshot: snapshot,
           ggLog: ggLog,
           taskLog: taskLog,
@@ -1957,6 +1990,7 @@ class DoPublishCommand extends DirCommand<void> {
   /// position, tags and stashed changes (with the original staged/unstaged
   /// split).
   Future<void> _restoreRepoState({
+    required Directory ticketDir,
     required _RepoPublishSnapshot snapshot,
     required GgLog ggLog,
     required GgLog taskLog,
@@ -2068,7 +2102,9 @@ class DoPublishCommand extends DirCommand<void> {
       ggLog(
         cWarn(
           '$repoName: back on ${s.branch}, but all commits were kept '
-          'because $reason. "$_command --continue" resumes the $_action.',
+          'because $reason. '
+          '"${_commandFor(ticketDir, option: '--continue')}" resumes the '
+          '$_action.',
         ),
       );
       return;
