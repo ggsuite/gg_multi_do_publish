@@ -388,19 +388,17 @@ packages:
   gg_multi_commit:
     dependency: "direct main"
     description:
-      name: gg_multi_commit
-      sha256: "9535f7d845573098dec814d65328a974f4871b936e862b8fbd270156dc061399"
-      url: "https://pub.dev"
-    source: hosted
-    version: "4.14.2"
+      path: "../gg_multi_commit"
+      relative: true
+    source: path
+    version: "4.15.0"
   gg_multi_core:
     dependency: "direct main"
     description:
-      name: gg_multi_core
-      sha256: "70557d74c8fdc8b695dab1620715cb61914dc9563c808861240b7597d1fcd05e"
-      url: "https://pub.dev"
-    source: hosted
-    version: "4.24.0"
+      path: "../gg_multi_core"
+      relative: true
+    source: path
+    version: "4.26.0"
   gg_one:
     dependency: "direct main"
     description:
@@ -413,17 +411,16 @@ packages:
     dependency: transitive
     description:
       name: gg_one_commit
-      sha256: "9d9cd7aa256a3f6160f2a31cdee6d6f40b9a7dcaccbc0260851b4de3f4750665"
+      sha256: "3b3e936d032a69c83a99fa1a58cea10bae14ef3d3fa3e867bf79ea04546dcbcd"
       url: "https://pub.dev"
     source: hosted
-    version: "2.13.0"
+    version: "2.14.1"
   gg_one_core:
     dependency: "direct main"
     description:
-      name: gg_one_core
-      sha256: "9b732ada065e5e7baf1bacb77fc8bd4bae085e54e327c30a652ef0181d136be4"
-      url: "https://pub.dev"
-    source: hosted
+      path: "../gg_one_core"
+      relative: true
+    source: path
     version: "2.23.0"
   gg_one_do_publish:
     dependency: "direct main"

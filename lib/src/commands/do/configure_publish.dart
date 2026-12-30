@@ -134,6 +134,8 @@ class DoConfigurePublishCommand extends DirCommand<void> {
           gg.unfinishedPublishMessage(
             path: ticketDir.path,
             command: 'gg do publish',
+            completeCommand: (command) =>
+                ticketCommand(command, ticketDir: ticketDir),
           ),
         ),
       );

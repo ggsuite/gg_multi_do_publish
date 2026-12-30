@@ -446,12 +446,18 @@ void main() {
 
       final command = makeCommand(repos: [node('A')]);
       await expectLater(
-        () => command.configure(directory: ticketDir, ggLog: ggLog),
+        () => IOOverrides.runZoned(
+          () => command.configure(directory: ticketDir, ggLog: ggLog),
+          getCurrentDirectory: () => ticketDir.parent,
+        ),
         throwsA(
           isA<Exception>().having(
             (e) => rmControls(e.toString()),
             'message',
-            contains('Unfinished publish in'),
+            allOf(
+              contains('Unfinished publish in'),
+              contains('gg do publish --continue -i TICKPB'),
+            ),
           ),
         ),
       );
